@@ -1,0 +1,10 @@
+# Core scientific stack (required for verification, benchmarks, ablations)
+numpy>=1.26
+scipy>=1.12
+
+# Open-source exact MIP/MIQP backend (SCIP 10.0 bundled; Apache 2.0)
+# Used by scripts/benchmark_bionet.py and scripts/step4_exact_refiner.py (--backend scip)
+pyscipopt>=6.0
+
+# Optional commercial backend (for scripts/step4_exact_refiner.py --backend cplex):
+# cplex

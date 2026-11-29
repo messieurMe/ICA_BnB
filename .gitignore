@@ -1,0 +1,44 @@
+# Build artifacts & compiled binaries
+build/
+*.o
+*.obj
+*.so
+*.dylib
+*.dll
+*.exe
+ica_bnb
+ica_solver
+test_soundness
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# IDE & editor metadata
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# LaTeX auxiliary files
+*.aux
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Temporary solver outputs / logs
+*.log
+*.tmp

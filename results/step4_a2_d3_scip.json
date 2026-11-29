@@ -1,0 +1,45 @@
+{
+  "backend": "SCIP 10.0",
+  "cert": "results/a2_test_05_d3_seq_cert.json",
+  "components": [
+    {
+      "index": 0,
+      "sub_dim": 3,
+      "leaves_refined": 80,
+      "total_leaves": 241,
+      "old_glb": 5968.46699958613,
+      "new_glb": 5968.46699958613,
+      "old_gub": 6057.97276781855,
+      "new_gub": 6050.858171551804,
+      "old_gap_pct": 1.4996,
+      "new_gap_pct": 1.3804,
+      "elapsed_sec": 33.36
+    },
+    {
+      "index": 1,
+      "sub_dim": 2,
+      "leaves_refined": 9,
+      "total_leaves": 15,
+      "old_glb": 5498.24542201898,
+      "new_glb": 5506.8882959084185,
+      "old_gub": 5574.9194222023,
+      "new_gub": 5549.838356137907,
+      "old_gap_pct": 1.3945,
+      "new_gap_pct": 0.7799,
+      "elapsed_sec": 8.57
+    },
+    {
+      "index": 2,
+      "sub_dim": 1,
+      "leaves_refined": 1,
+      "total_leaves": 1,
+      "old_glb": 4018.03459037414,
+      "new_glb": 4030.9104201832743,
+      "old_gub": 4068.04302446378,
+      "new_gub": 4039.804284346613,
+      "old_gap_pct": 1.2446,
+      "new_gap_pct": 0.2206,
+      "elapsed_sec": 10.95
+    }
+  ]
+}
