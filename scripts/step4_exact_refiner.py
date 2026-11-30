@@ -370,6 +370,74 @@ class GraphExactBackend(ABC):
         return 2.0 * total * (1.0 - 1e-11)
 
 
+def _select_miqp_subgraph(adj, f, max_nodes=400, max_pos=220):
+    """
+    Selects a compact candidate subgraph for the Step-4 primal MIQP without hub starvation.
+    Keeps the top `max_pos` positive-signal vertices, finds their connected components,
+    and ranks candidate 1-hop bridge vertices by:
+      1. Number of distinct positive components bridged (prioritizes true multi-component bridges),
+      2. Number of adjacent top-positive vertices,
+      3. Total adjacent positive signal mass.
+    """
+    pos_idx = np.nonzero(f > 1e-9)[0]
+    pos_set = set(pos_idx.tolist())
+    sub_set = set(pos_set)
+    for u in pos_idx:
+        for nb in adj[u]:
+            sub_set.add(nb)
+    if len(sub_set) <= max_nodes:
+        return sorted(sub_set)
+
+    top_pos = pos_idx[np.argsort(-f[pos_idx])[:max_pos]].tolist()
+    top_set = set(top_pos)
+
+    # Label connected components within top_set
+    comp_id = {}
+    cid = 0
+    for u in top_pos:
+        if u in comp_id:
+            continue
+        q = deque([u])
+        comp_id[u] = cid
+        while q:
+            cur = q.popleft()
+            for nb in adj[cur]:
+                if nb in top_set and nb not in comp_id:
+                    comp_id[nb] = cid
+                    q.append(nb)
+        cid += 1
+
+    # Score every 1-hop candidate bridge outside top_set
+    bridge_comps = {}
+    bridge_deg = {}
+    bridge_mass = {}
+    for u in top_pos:
+        cu = comp_id[u]
+        fu = float(f[u])
+        for nb in adj[u]:
+            if nb in top_set:
+                continue
+            s = bridge_comps.get(nb)
+            if s is None:
+                bridge_comps[nb] = {cu}
+                bridge_deg[nb] = 1
+                bridge_mass[nb] = fu
+            else:
+                s.add(cu)
+                bridge_deg[nb] += 1
+                bridge_mass[nb] += fu
+
+    ranked_bridges = sorted(
+        bridge_comps.keys(),
+        key=lambda b: (len(bridge_comps[b]), bridge_deg[b], bridge_mass[b]),
+        reverse=True,
+    )
+    budget = max(0, max_nodes - len(top_set))
+    chosen = set(top_set)
+    chosen.update(ranked_bridges[:budget])
+    return sorted(chosen)
+
+
 # ---------------------------------------------------------------------------
 # Backend 1: SCIP 10.0 (pyscipopt — open-source Apache 2.0)
 # ---------------------------------------------------------------------------
@@ -469,23 +537,9 @@ class ScipBackend(GraphExactBackend):
         if len(pos_idx) <= 1:
             return f.copy()
 
-        # Restrict MIQP candidate subgraph to positive vertices + 1-hop neutral bridge vertices
-        pos_set = set(pos_idx.tolist())
-        sub_set = set(pos_set)
-        for u in pos_idx:
-            for nb in adj[u]:
-                sub_set.add(nb)
-        # Keep subgraph tractable on large graphs (top active + bridges)
-        if len(sub_set) > 400:
-            # Keep top 220 positive vertices + their 1-hop bridges connecting positive components
-            top_pos = pos_idx[np.argsort(-f[pos_idx])[:220]]
-            sub_set = set(top_pos.tolist())
-            for u in top_pos:
-                for nb in adj[u]:
-                    if len(sub_set) < 400:
-                        sub_set.add(nb)
-
-        sub_nodes = sorted(sub_set)
+        # Restrict MIQP candidate subgraph without hub starvation:
+        # keep top positive vertices + highest-value multi-component 1-hop bridge vertices.
+        sub_nodes = _select_miqp_subgraph(adj, f, max_nodes=400, max_pos=220)
         sub_map = {u: i for i, u in enumerate(sub_nodes)}
         m = len(sub_nodes)
         adj_sub = [[sub_map[nb] for nb in adj[u] if nb in sub_map] for u in sub_nodes]
@@ -636,19 +690,7 @@ class CplexBackend(GraphExactBackend):
         if len(pos_idx) <= 1:
             return f.copy()
 
-        sub_set = set(pos_idx.tolist())
-        for u in pos_idx:
-            for nb in adj[u]:
-                sub_set.add(nb)
-        if len(sub_set) > 400:
-            top_pos = pos_idx[np.argsort(-f[pos_idx])[:220]]
-            sub_set = set(top_pos.tolist())
-            for u in top_pos:
-                for nb in adj[u]:
-                    if len(sub_set) < 400:
-                        sub_set.add(nb)
-
-        sub_nodes = sorted(sub_set)
+        sub_nodes = _select_miqp_subgraph(adj, f, max_nodes=400, max_pos=220)
         sub_map = {u: i for i, u in enumerate(sub_nodes)}
         m = len(sub_nodes)
         adj_sub = [[sub_map[nb] for nb in adj[u] if nb in sub_map] for u in sub_nodes]

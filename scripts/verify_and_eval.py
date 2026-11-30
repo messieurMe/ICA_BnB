@@ -29,6 +29,7 @@ def load_mtx(path):
 def load_graph(path, names):
     idx = {name: i for i, name in enumerate(names)}
     adj = [[] for _ in range(len(names))]
+    seen = set()
     with open(path) as f:
         for line in f:
             parts = line.strip().split()
@@ -36,8 +37,11 @@ def load_graph(path, names):
                 continue
             u, v = idx[parts[0]], idx[parts[1]]
             if u != v:
-                adj[u].append(v)
-                adj[v].append(u)
+                e = (min(u, v), max(u, v))
+                if e not in seen:
+                    seen.add(e)
+                    adj[u].append(v)
+                    adj[v].append(u)
     return adj
 
 
@@ -67,9 +71,10 @@ def check_superlevel_connected(adj, q, tol=1e-8):
 
     comps = 0
     i = 0
-    while i < n:
+    # C(G) requires {v : q[v] >= tau} to be connected for all tau > 0 (ignore zero tail).
+    while i < n and q[ord_idx[i]] > tol:
         j = i
-        while j + 1 < n and abs(q[ord_idx[j + 1]] - q[ord_idx[i]]) <= tol:
+        while j + 1 < n and q[ord_idx[j + 1]] > tol and abs(q[ord_idx[j + 1]] - q[ord_idx[i]]) <= tol:
             j += 1
         for k in range(i, j + 1):
             u = int(ord_idx[k])

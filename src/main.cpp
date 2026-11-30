@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
         std::cerr << "Usage: " << argv[0]
                   << " <dataset_name> <mtx_path> <graph_path> [d_pca=4] [mode=both|seq|joint]"
                   << " [target_gap=0.02] [time_limit_sec=60] [out_prefix=results/out]"
-                  << " [lambda_mult=10.0]\n";
+                  << " [lambda_mult=10.0] [row_center=0|1]\n";
         return 1;
     }
     std::string ds_name = argv[1];
@@ -237,6 +237,20 @@ int main(int argc, char** argv) {
     double time_limit = (argc > 7) ? std::atof(argv[7]) : 60.0;
     std::string out_prefix = (argc > 8) ? argv[8] : ("results/" + ds_name + "_d" + std::to_string(d_pca));
     double lambda_mult = (argc > 9) ? std::atof(argv[9]) : 10.0;
+    bool row_center = (argc > 10) ? (std::atoi(argv[10]) != 0) : false;
+
+    if (d_pca < 1) {
+        std::cerr << "Error: d_pca must be >= 1 (got " << d_pca << ")\n";
+        return 1;
+    }
+    if (mode != "both" && mode != "seq" && mode != "joint") {
+        std::cerr << "Error: mode must be one of both|seq|joint (got '" << mode << "')\n";
+        return 1;
+    }
+    if (!(target_gap >= 0.0) || !(time_limit > 0.0) || !(lambda_mult > 0.0)) {
+        std::cerr << "Error: target_gap >= 0, time_limit > 0, and lambda_mult > 0 are required.\n";
+        return 1;
+    }
 
     int threads = 1;
     #ifdef _OPENMP
@@ -251,14 +265,19 @@ int main(int argc, char** argv) {
 
     auto ds = ica::load_matrix(mtx_path);
     auto graph = ica::load_graph(graph_path, ds.name_to_idx);
-    auto white = ica::pca_whiten(ds.raw_X, d_pca);
+    if (d_pca > ds.raw_X.cols) {
+        std::cout << "Note: clamping d_pca from " << d_pca << " to d_orig=" << ds.raw_X.cols << "\n";
+        d_pca = ds.raw_X.cols;
+    }
+    auto white = ica::pca_whiten(ds.raw_X, d_pca, row_center);
     double lambda = lambda_mult * static_cast<double>(ds.raw_X.rows);
 
     std::cout << "Loaded: n=" << ds.raw_X.rows << ", d_orig=" << ds.raw_X.cols
               << ", edges=" << graph.edges.size()
               << ", d_pca=" << white.X_white.cols
               << " (explained variance: " << std::fixed << std::setprecision(2)
-              << white.explained_var_pct << "%), lambda=" << lambda << "\n";
+              << white.explained_var_pct << "%), lambda=" << lambda
+              << ", row_center=" << (row_center ? "true" : "false") << "\n";
 
     ica::SolverConfig cfg;
     cfg.target_rel_gap = target_gap;

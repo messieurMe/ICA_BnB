@@ -312,6 +312,7 @@ def gw_pcst_dual_lb_py(adj, f_lo, f_hi, pos_lo_nodes, tau_lo, tau_hi, max_rounds
         return 0.0
 
     y_total = 0.0
+    unpaid_c = 0.0
     for _ in range(max_rounds):
         active_roots = sorted({find_c(r) for r in active_roots if rem_D[find_c(r)] > 1e-12})
         if len(active_roots) <= 1:
@@ -355,6 +356,8 @@ def gw_pcst_dual_lb_py(adj, f_lo, f_hi, pos_lo_nodes, tau_lo, tau_hi, max_rounds
             used_c[w] += load
             rem_c[w] -= load
             if rem_c[w] <= 1e-12 and w not in absorbed:
+                if rem_c[w] > 0.0:
+                    unpaid_c += rem_c[w]
                 rem_c[w] = 0.0
                 absorbed.add(w)
                 merged = -1
@@ -408,7 +411,7 @@ def gw_pcst_dual_lb_py(adj, f_lo, f_hi, pos_lo_nodes, tau_lo, tau_hi, max_rounds
         if c_par[c] == c and has_term[c] and max_leaf_y[c] > max_root_leaf_y:
             max_root_leaf_y = max_leaf_y[c]
 
-    lb = y_total - max_root_leaf_y
+    lb = y_total - max_root_leaf_y - unpaid_c
     if lb <= 0.0:
         return 0.0
     return lb * (1.0 - 1e-11)

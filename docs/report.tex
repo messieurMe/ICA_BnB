@@ -33,7 +33,7 @@
 \maketitle
 
 \begin{abstract}
-We present a self-contained, zero-CPLEX \texttt{C++20} + OpenMP exact Spatial Branch-and-Bound solver for graph-regularized Independent Component Analysis (ICA-MIQP) in biological Active Module Identification. Rather than branching on $O(n + |E|)$ binary variables in a monolithic non-convex MIQP, our algorithm branches directly in the low-dimensional whitened PCA angle space ($S^{d-1}$ for sequential extraction and surjective value-ordered Givens coordinates on $O(d)$ for joint extraction), decoupling direction search from graph connectivity via an exact Layer-Cake integral and Multi-Hop Goemans--Williamson (GW) Node-Weighted Prize-Collecting Steiner Tree moat-packing dual. On the real human cancer hypoxia dataset GSE29406 ($n=2{,}535$, $|E|=11{,}720$, $d=3$ capturing $93.1\%$ variance), our solver certifies $\le 2.0\%$ global optimality in $1.30\,\text{s}$ (sequential) and $37.92\,\text{s}$ (full joint $SO(3)$), outperforming supervised exact BioNet (solved to $0.00\%$ MIP gap in SCIP~10.0) by roughly $2\times$ in $F_1$ score ($0.337$ vs.\ $0.164\text{--}0.192$, $p=6.5\times 10^{-28}$ vs.\ $10^{-11}\text{--}10^{-14}$). Every exported global optimality certificate---including all $22{,}490$ terminal leaves of the joint $SO(3)$ proof tree---is independently verified with zero shared code to $10^{-6}$ relative tolerance. We also provide swappable SCIP~10.0 and IBM~CPLEX Step-4 exact refiners to tighten gaps below the zero-MIP dual floor (down to $0.22\%$) and report full $\lambda$- and $d_{\text{pca}}$-sensitivity ablations.
+We present a self-contained, zero-CPLEX \texttt{C++20} + OpenMP exact Spatial Branch-and-Bound solver for graph-regularized Independent Component Analysis (ICA-MIQP) in biological Active Module Identification. Rather than branching on $O(n + |E|)$ binary variables in a monolithic non-convex MIQP, our algorithm branches directly in the low-dimensional whitened PCA angle space ($S^{d-1}$ for sequential extraction and surjective value-ordered Givens coordinates on $O(d)$ for joint extraction), decoupling direction search from graph connectivity via an exact Layer-Cake integral and unrooted Multi-Hop Goemans--Williamson (GW) Node-Weighted Prize-Collecting Steiner Tree moat-packing dual. On the real human cancer hypoxia dataset GSE29406 ($n=2{,}535$, $|E|=11{,}720$, $d=3$ capturing $93.1\%$ variance), our unsupervised solver certifies $\le 2.0\%$ global optimality in $1.30\,\text{s}$ (sequential) and $37.92\,\text{s}$ (full joint $SO(3)$), matching and slightly exceeding even the strongest supervised $2\times 2$ factorial one-sided BioNet baseline (solved to $0.00\%$ MIP gap in SCIP~10.0: $F_1 = 0.337$ vs.\ $0.317$, $p = 6.5\times 10^{-28}$ vs.\ $1.3\times 10^{-25}$, AUC $0.7573$ vs.\ $0.7538$) and nearly doubling standard two-sided/ANOVA BioNet ($F_1 = 0.164\text{--}0.192$). Every exported global optimality certificate---including all $22{,}490$ terminal leaves of the joint $SO(3)$ proof tree---is independently verified with zero shared code to $10^{-6}$ relative tolerance. We also provide swappable SCIP~10.0 and IBM~CPLEX Step-4 exact refiners to tighten gaps below the zero-MIP dual floor (down to $0.22\%$ on synthetic and $1.55\%$ on GSE29406) and report full $\lambda$- and $d_{\text{pca}}$-sensitivity ablations alongside decoupled, hub-bias, and full-interactome controls.
 \end{abstract}
 
 \tableofcontents
@@ -41,31 +41,42 @@ We present a self-contained, zero-CPLEX \texttt{C++20} + OpenMP exact Spatial Br
 
 \section{Mathematical Problem Formulation}
 
-Let $X_{\text{raw}} \in \mathbb{R}^{n \times d_0}$ be a gene expression matrix ($n$ genes across $d_0$ samples) and let $G = (V, E)$ be an undirected molecular interaction graph (interactome) with $|V| = n$. After gene-wise standardization and PCA whitening to $d \le d_0$ dimensions, we obtain $X \in \mathbb{R}^{n \times d}$ satisfying $\frac{1}{n} X^\top X = I_d$, together with the exact linear recovery operator $W_{\text{rec}} \in \mathbb{R}^{d_0 \times d}$ mapping any whitened direction back to the original standardized sample space.
+Let $X_{\text{raw}} \in \mathbb{R}^{n \times d_0}$ be a gene expression matrix ($n$ genes across $d_0$ samples) and let $G = (V, E)$ be an undirected molecular interaction graph (interactome) with $|V| = n$. After column-wise (sample-wise) standardization (with optional gene-wise row centering via \texttt{row\_center=1} for uncentered raw matrices) and PCA whitening to $d \le d_0$ dimensions, we obtain $X \in \mathbb{R}^{n \times d}$ satisfying $\frac{1}{n} X^\top X = I_d$, together with the exact linear recovery operator $W_{\text{rec}} \in \mathbb{R}^{d_0 \times d}$ mapping any whitened direction back to the original standardized sample space.
 
 For any unit vector $u \in S^{d-1} = \{u \in \mathbb{R}^d : \|u\|_2 = 1\}$, define:
 \begin{align}
   a(u) &= \frac{n}{\|X u\|_1} u \quad \text{(so that } \|X a(u)\|_1 = n\text{)}, \\
   p(u) &= X a(u) = f(u) - g(u), \quad f(u) = \max(p(u), 0), \quad g(u) = \max(-p(u), 0).
 \end{align}
-Let $\mathcal{C}(G) \subset \mathbb{R}_{\ge 0}^n$ denote the cone of \emph{superlevel-connected} non-negative node profiles:
+\begin{remark}[Super-Gaussian $L_2/L_1$ Projection-Pursuit Interpretation]
+Because $\frac{1}{n}X^\top X = I_d$, $\|X u\|_2 = \sqrt{n}$ is constant for every $u \in S^{d-1}$. Hence maximizing $\|a(u)\|_2^2 = (n / \|X u\|_1)^2$ is equivalent to minimizing $\|X u\|_1 / \|X u\|_2$, the classical super-Gaussian sparsity contrast for sparse active modules.
+\end{remark}
+Let $\mathcal{C}(G) \subset \mathbb{R}_{\ge 0}^n$ denote the \emph{non-convex} (positively homogeneous) cone of \emph{superlevel-connected} non-negative node profiles:
 \begin{equation}
-  \mathcal{C}(G) = \Bigl\{ q \in \mathbb{R}_{\ge 0}^n \;:\; \forall\,\tau > 0,\; G\bigl[\{v \in V : q_v \ge \tau\}\bigr] \text{ is connected} \Bigr\}.
+  \mathcal{C}(G) = \Bigl\{ q \in \mathbb{R}_{\ge 0}^n \;:\; \forall\,\tau > 0 \text{ with } \{v \in V : q_v \ge \tau\} \neq \emptyset,\; G\bigl[\{v \in V : q_v \ge \tau\}\bigr] \text{ is connected} \Bigr\}.
 \end{equation}
-Given regularization parameter $\lambda > 0$ (default $\lambda = 10n$), the single-component graph-regularized ICA objective is:
+Given regularization parameter $\lambda > n$ (default $\lambda = 10n$), the single-component graph-regularized ICA objective is:
 \begin{equation}\label{eq:obj}
   F(u) = \lambda \|a(u)\|_2^2
          - \min_{q \in \mathcal{C}(G)} \|f(u) - q\|_2^2
          - \min_{t \in \mathcal{C}(G)} \|g(u) - t\|_2^2.
 \end{equation}
+\begin{remark}[Positivity Threshold $\lambda > n$]
+Because $\frac{1}{n}X^\top X = I_d \implies \|X u\|_2^2 = n$ and $\mathcal{C}(G)$ is positively homogeneous ($\alpha q \in \mathcal{C}(G)$ for $\alpha \ge 0$), \eqref{eq:obj} factors on $S^{d-1}$ as
+\[
+  F(u) = \left(\frac{n}{\|X u\|_1}\right)^2 \Bigl[\lambda - \min_{\hat{q} \in \mathcal{C}(G)} \|\hat{f}(u) - \hat{q}\|_2^2 - \min_{\hat{t} \in \mathcal{C}(G)} \|\hat{g}(u) - \hat{t}\|_2^2\Bigr],
+\]
+where $\hat{f}(u) = \max(X u, 0)$ and $\hat{g}(u) = \max(-X u, 0)$. Since $0 \in \mathcal{C}(G)$, the sum of the two graph errors is at most $\|\hat{f}(u)\|_2^2 + \|\hat{g}(u)\|_2^2 = n$. Thus $\lambda > n$ guarantees the bracket is strictly positive for every $u \in S^{d-1}$ and every graph $G$, preserving sparse super-Gaussian pursuit and ensuring $\mathrm{GLB} > 0$ (well-defined relative gap $(\mathrm{GUB}-\mathrm{GLB})/\mathrm{GLB}$). For $0 < \lambda < n$, severe graph misalignment can turn the bracket negative, inverting $(n/\|Xu\|_1)^2$ toward dense anti-ICA directions.
+\end{remark}
 
 We solve two distinct global optimization formulations:
 \begin{enumerate}
-  \item \textbf{Sequential Exact Problem:} Iteratively maximize $F_k(u)$ over $u \in S^{d-k-1}$ in the orthogonal complement of previously extracted directions $u_0^*, \dots, u_{k-1}^*$ via exact Householder deflation ($X_{\text{next}} = X Q_{:, 1:}$).
+  \item \textbf{Sequential Exact Problem:} At step $k$, let $L_k \in \mathbb{R}^{d \times (d-k)}$ be an orthonormal basis for the complement of previously extracted directions $u_0^*, \dots, u_{k-1}^*$ maintained via exact Householder deflation ($X_{\text{next}} = X Q_{:, 1:}$), and maximize $F_k(w) := F(L_k w)$ over $w \in S^{d-k-1}$.
   \item \textbf{Joint Exact Problem over $O(d)$:} Simultaneously find an orthogonal frame $R = [u_0, \dots, u_{d-1}] \in O(d)$ maximizing the total frame objective:
   \begin{equation}\label{eq:joint}
-    \max_{R \in O(d)} \sum_{k=0}^{d-1} F(R e_k).
+    \max_{R \in O(d)} \sum_{k=0}^{d-1} F(R e_k) \;=\; \max_{R \in SO(d)} \sum_{k=0}^{d-1} F(R e_k),
   \end{equation}
+  where equality holds because $F(-u) = F(u)$ allows flipping a single column sign to enforce $\det R = +1$.
 \end{enumerate}
 
 \section{How an NP-Hard Problem Is Certified in Seconds}
@@ -73,45 +84,49 @@ We solve two distinct global optimization formulations:
 The classical monolithic MIQP encoding of~\eqref{eq:obj} introduces $n$ sign-split binary variables $\alpha_i \in \{0,1\}$ and $4|E| + 2n$ rooted-arborescence binary variables to enforce superlevel connectivity ($>50{,}000$ binaries on GSE29406), timing out after days in commercial solvers. \textbf{We do not refute $\mathrm{P} \neq \mathrm{NP}$}; instead, we exploit low intrinsic PCA dimension $d$ and weak-duality decoupling:
 
 \subsection{Branching in $O(d^2)$ Angle Space (Zaslavsky's Geometry)}
-By Zaslavsky's hyperplane arrangement theorem, $n$ hyperplanes $\{u : x_i \cdot u = 0\}$ in $\mathbb{R}^d$ partition $S^{d-1}$ into at most $2 \sum_{j=0}^{d-1}\binom{n-1}{j} = O(n^{d-1})$ sign regions---exponential in $d$, but polynomial in $n$.
+By Zaslavsky's/Schl\"afli's hyperplane arrangement theorem, $n$ hyperplanes $\{u : x_i \cdot u = 0\}$ in $\mathbb{R}^d$ partition $S^{d-1}$ into at most $2 \sum_{j=0}^{d-1}\binom{n-1}{j} = O(n^{d-1})$ sign chambers---so pure $L_1$-ICA (and our Step~1--3 relaxed B\&B up to its $\sim 1.4\%\text{--}2.0\%$ primal-dual relaxation floor) scales polynomially in $n$ for fixed $d$, whereas exact $\epsilon \to 0$ graph-regularized ICA remains NP-hard in $n$ even at $d = 1$ (since projecting a fixed $f$ onto $\mathcal{C}(G)$ generalizes Steiner Tree / MWCS).
 \begin{itemize}
   \item \textbf{Sequential ($S^{d-1}$):} We partition the $d$ positive hypercube faces $\{x \in [-1,1]^d : x_f = 1\}$ covering $S^{d-1}/\{\pm 1\}$ via batch-parallel best-first Spatial Branch-and-Bound ($d-1$ free coordinates).
   \item \textbf{Joint ($O(d)$):} Ordering columns by objective value $F(u_0) \ge F(u_1) \ge \dots \ge F(u_{d-1})$ eliminates all $d!$ column permutations losslessly. Using independent column sign flips, the $M = d(d-1)/2$ Givens angles in $[-\pi/2, \pi/2]^M$ map surjectively onto $O(d)/\{\text{column sign flips}\}$.
 \end{itemize}
 
-\subsection{Step 2: Exact Second-Order Spherical-Cap and Geodesic-Ball Bounds}
-For any unit vector $u \in S^{d-1}$ inside a spherical cap $\|u - u_c\|_2 = r \le \rho$, decomposing any vector $v \in \mathbb{R}^d$ into $v_\parallel = v \cdot u_c$ and $v_\perp = v - v_\parallel u_c$ gives the exact identity:
+\subsection{Step 2: Exact Spherical-Cap Enclosures and $O(\rho^2)$ Pure-ICA Bounds}
+For any unit vector $u \in S^{d-1}$ inside a spherical cap $\|u - u_c\|_2 = r \le \rho$ centered at a unit vector $\|u_c\|_2 = 1$, define $u_\perp := u - (u \cdot u_c) u_c$ (so $\|u_\perp\|_2 = r\sqrt{1 - r^2/4} \le \rho$). Decomposing any vector $v \in \mathbb{R}^d$ into $v_\parallel = v \cdot u_c$ and $v_\perp = v - v_\parallel u_c$ gives the exact identity:
 \begin{equation}
   v \cdot u = v_\parallel\left(1 - \frac{r^2}{2}\right) + v_\perp \cdot u_\perp,
 \end{equation}
-yielding second-order $O(\rho^2)$ enclosures $[\underline{f}_i(B), \overline{f}_i(B)]$ and $[\underline{g}_i(B), \overline{g}_i(B)]$ with outward floating-point rounding pads, and a microsecond pure-ICA upper bound:
+yielding per-gene interval enclosures $[\underline{f}_i(B), \overline{f}_i(B)]$ and $[\underline{g}_i(B), \overline{g}_i(B)]$ of width $O(\rho)$ (with $O(\rho^2)$ relaxation excess over the exact cap range and outward floating-point rounding pads). To obtain a sharp \emph{second-order} pure-ICA upper bound, we aggregate all sign-definite rows into the single vector $c = \sum_{\underline{r}_i \ge 0} x_i - \sum_{\overline{r}_i \le 0} x_i$ (where $[\underline{r}_i, \overline{r}_i]$ encloses $x_i \cdot u$ on $B$) and lower-bound $\underline{L}_1(B) := \min_{r \le \rho} \bigl[c_\parallel (1 - r^2/2) - \|c_\perp\|_2\, r\sqrt{1 - r^2/4}\bigr]$ (adding non-negative per-row lower bounds on ambiguous rows), giving the microsecond pure-ICA upper bound:
 \begin{equation}
   \mathrm{UB}_{\text{ICA}}(B) = \lambda \left(\frac{n}{\underline{L}_1(B)}\right)^2 \ge \max_{u \in B} F(u).
 \end{equation}
-For Joint $O(d)$, exact centered geodesic column balls propagate angle half-widths backward via $\|(G_{p,q}(a) - G_{p,q}(b))w\|_2 = 2\bigl|\sin\tfrac{a-b}{2}\bigr|\sqrt{w_p^2 + w_q^2}$ with zero interval wrapping. Combined with the value-ordered \textbf{Monotone-Chain bound}
+Near a smooth interior maximizer $u^* = \pm c / \|c\|_2$, we have $\|c_\perp(u_c)\|_2 = O(\rho)$, so $\|c_\perp(u_c)\|_2 \rho = O(\rho^2)$ and $\mathrm{UB}_{\text{ICA}}(B) - \max_{u \in B} F_{\text{ICA}}(u) = O(\rho^2)$.
+For Joint $O(d)$, exact centered geodesic column balls propagate angle half-widths backward via $\|(G_{p,q}(a) - G_{p,q}(b))w\|_2 = 2\bigl|\sin\tfrac{a-b}{2}\bigr|\sqrt{w_p^2 + w_q^2}$ with zero interval wrapping. Combined with the \textbf{Monotone-Chain bound} valid on the value-ordered sector $\{\theta \in B : F(u_0(\theta)) \ge \dots \ge F(u_{d-1}(\theta))\}$,
 \begin{equation}
-  \sum_{k=0}^{d-1} F(u_k) \le \sum_{k=0}^{d-1} \min_{0 \le j \le k} \mathrm{UB}(u_j),
+  \sum_{k=0}^{d-1} F(u_k(\theta)) \le \sum_{k=0}^{d-1} \min_{0 \le j \le k} \mathrm{UB}_j(B),
 \end{equation}
 subdividing block~$0$ ($u_0$) prunes entire higher-order $SO(d-1)$ fibers before splitting them.
 
-\subsection{Step 3: Zero-MIP Layer-Cake + Multi-Hop Goemans--Williamson Dual}
+\subsection{Step 3: Zero-MIP Layer-Cake + Unrooted Multi-Hop Goemans--Williamson Dual}
 For any box $B$ not pruned by Step~2, we lower-bound the NP-hard graph projection error $\min_{u \in B,\, q \in \mathcal{C}(G)} \|f(u) - q\|_2^2$ without calling an MIP solver.
 
-\begin{theorem}[Sound Layer-Cake Moat-Packing Lower Bound]
+\begin{theorem}[Sound Unrooted Layer-Cake Moat-Packing Lower Bound]
 Let $0 = \tau_0 < \tau_1 < \dots < \tau_K$ be arbitrary thresholds. For every $u \in B$ (with $\underline{f}_v \le f_v(u) \le \overline{f}_v$) and every $q \in \mathcal{C}(G)$:
 \begin{equation}\label{eq:layercake}
   \|f(u) - q\|_2^2 \;\ge\; 2 \sum_{j=0}^{K-1} (\tau_{j+1} - \tau_j)\, \mathrm{OPT}_{\mathrm{NW\text{-}PCST}}\!\left(D^{(j)}, c^{(j)}\right)
   \;\ge\; 2 \sum_{j=0}^{K-1} (\tau_{j+1} - \tau_j)\, \mathrm{LB}_{\mathrm{GW}}\!\left(D^{(j)}, c^{(j)}\right),
 \end{equation}
-where $D_v^{(j)} = (\underline{f}_v - \tau_{j+1})^+$ are vertex prizes, $c_v^{(j)} = (\tau_j - \overline{f}_v)^+$ are vertex inclusion penalties, and $\mathrm{LB}_{\mathrm{GW}}$ is any feasible dual moat packing grown uniformly around active prize-positive components while respecting vertex capacities $c_v^{(j)}$ and cluster prize limits.
+where $D_v^{(j)} = (\underline{f}_v - \tau_{j+1})^+$ are vertex prizes, $c_v^{(j)} = (\tau_j - \overline{f}_v)^+$ are vertex inclusion penalties, and for any feasible laminar dual moat packing $\{y_C \ge 0\}$ (grown only over clusters with no direct edge to another active cluster) respecting outer-boundary vertex capacities $\sum_{C : w \in \partial C} y_C \le c_w^{(j)}$ (where $\partial C = \{w \in V \setminus C : \exists u \in C,\, \{u,w\} \in E\}$, with any early vertex-absorption slack deducted) and cluster prize limits $\sum_{S \subseteq C} y_S \le \sum_{v \in C} D_v^{(j)}$,
+\begin{equation}\label{eq:unrooted_gw}
+  \mathrm{LB}_{\mathrm{GW}}\!\left(D^{(j)}, c^{(j)}\right) \;=\; \sum_{C} y_C \;-\; \max_{v \in V} \sum_{C \ni v} y_C.
+\end{equation}
 \end{theorem}
 
 \begin{proof}[Proof sketch]
-By the Layer-Cake identity, $(f_v - q_v)^2 = 2\int_0^\infty \bigl[(f_v - \tau)^+ \mathbf{1}_{q_v < \tau} + (\tau - f_v)^+ \mathbf{1}_{q_v \ge \tau}\bigr]\,d\tau$. Over each bin $[\tau_j, \tau_{j+1}]$, bounding $f_v$ conservatively by $\underline{f}_v$ on the drop term and $\overline{f}_v$ on the lift term gives a Node-Weighted PCST over the connected superlevel set $S_\tau = \{v : q_v \ge \tau\}$. Weak LP duality for NW-PCST guarantees $\mathrm{LB}_{\mathrm{GW}} \le \mathrm{OPT}_{\mathrm{NW\text{-}PCST}}$ in $O(n \log n)$ time.
+By the Layer-Cake identity, $(f_v - q_v)^2 = 2\int_0^\infty \bigl[(f_v - \tau)^+ \mathbf{1}_{q_v < \tau} + (\tau - f_v)^+ \mathbf{1}_{q_v \ge \tau}\bigr]\,d\tau$. Over each bin $[\tau_j, \tau_{j+1}]$, bounding $f_v$ conservatively by $\underline{f}_v$ on the drop term and $\overline{f}_v$ on the lift term gives an unrooted Node-Weighted PCST over the connected superlevel set $S_\tau = \{v : q_v \ge \tau\}$. Every moat $C$ with $C \cap S_\tau = \emptyset$ is paid by dropped prizes $\sum_{v \notin S_\tau} D_v^{(j)}$; every moat $C$ crossing $S_\tau$ (i.e., $C \cap S_\tau \neq \emptyset$ and $S_\tau \not\subseteq C$) must contain a vertex $w \in S_\tau \cap \partial C$ because $S_\tau$ is connected, and is paid by $\sum_{w \in S_\tau} c_w^{(j)}$. Only moats strictly containing $S_\tau$ (which form a single laminar chain containing any $v \in S_\tau$) may remain unpaid; subtracting $\max_{v \in V} \sum_{C \ni v} y_C$ therefore guarantees $\mathrm{LB}_{\mathrm{GW}} \le \mathrm{OPT}_{\mathrm{NW\text{-}PCST}}$ unconditionally. Across $K$ bins and at most $R = 48$ growth rounds, evaluation runs in $O(K R (n + |E|))$ time.
 \end{proof}
 
 \subsection{Primal Evaluation (Exact Superlevel Connectivity)}
-At each box center $u_c$, we construct a dual-weight Maximum Spanning Tree on $G$ and run $O(n \log n)$ Tree Pool-Adjacent-Violators (Tree-PAV) isotonic regression to obtain strictly feasible $q, t \in \mathcal{C}(G)$. Every output is verified by exact superlevel connectivity checks.
+At each box center $u_c$, we construct a dual-weight Maximum Spanning Forest on $G$ and run small-to-large binary-heap Tree Pool-Adjacent-Violators (Tree-PAV) isotonic regression on every positive-max connected component in $O(|E|\log n + n \log^2 n)$ time to obtain strictly feasible $q, t \in \mathcal{C}(G)$ (true $O(n \log n)$ on a fixed tree is attainable via meldable heaps). Every output is verified by exact superlevel connectivity checks.
 
 \section{Understanding the $\le 2\%$ Optimality Guarantee \& Honest Limitations}
 
@@ -123,19 +138,19 @@ At each box center $u_c$, we construct a dual-weight Maximum Spanning Tree on $G
     \min_{S \text{ conn}} \left(\sum_{v \notin S} D_v + \sum_{v \in S} c_v\right)
     = \sum_{v \in V} D_v - \max_{S \text{ conn}} \sum_{v \in S} (D_v - c_v),
   \end{equation}
-  turning each bin into an exact contracted Maximum-Weight Connected Subgraph (MWCS) MILP whose MIP dual upper bound yields a $100\%$ sound lower bound even at time limit. On the primal side, an $L$-level nested binary staircase $q_i = \sum_{\ell=1}^L (\theta_\ell - \theta_{\ell-1}) y_{i,\ell}$ ($y_{i,\ell} \le y_{i,\ell-1} \in \{0,1\}$) linearizes the convex quadratic objective \emph{exactly} via telescoping:
+  turning each bin into an exact contracted Maximum-Weight Connected Subgraph (MWCS) MILP whose MIP dual upper bound yields a $100\%$ sound lower bound even at time limit. On the primal side, choosing discrete levels $0 = \theta_0 < \theta_1 < \dots < \theta_L$ and an $L$-level nested binary staircase $q_i = \sum_{\ell=1}^L (\theta_\ell - \theta_{\ell-1}) y_{i,\ell}$ ($y_{i,\ell} \le y_{i,\ell-1} \in \{0,1\}$) reformulates the discrete-level convex MIQP \emph{exactly} as a pure $0\text{--}1$ MILP via telescoping (using $(\theta_0 - f_i)^2 = f_i^2$):
   \begin{equation}
     (q_i - f_i)^2 - f_i^2 = \sum_{\ell=1}^L \bigl[(\theta_\ell - f_i)^2 - (\theta_{\ell-1} - f_i)^2\bigr]\, y_{i,\ell},
   \end{equation}
   followed by exact 1D PAV polishing on the disjoint nested shells.
-  \item \textbf{Regime Boundaries:} Runtime scales cleanly in graph size $n$ ($9{,}169$ genes / $314{,}235$ edges certified in $18.84\,\text{s}$), but exponentially in $d$ (exact sequential up to $d=5$; exact joint up to $d=3$). Lowering $\lambda$ to $0.5n\text{--}1n$ increases the graph term's share of the objective and requires Step-4 SCIP/CPLEX to close the gap, though biological recovery remains invariant (Section~\ref{sec:ablations}).
+  \item \textbf{Regime Boundaries:} Step~1--3 relaxed B\&B scales cleanly in graph size $n$ ($9{,}169$ genes / $314{,}235$ edges certified in $18.84\,\text{s}$), but exponentially in $d$ (exact sequential up to $d=5$; exact joint up to $d=3$), while Step-4 $\epsilon \to 0$ tightening remains worst-case exponential in $n$. Lowering $\lambda$ to $0.5n\text{--}1n$ increases the graph term's share of the objective and requires Step-4 SCIP/CPLEX to close the gap, though biological recovery on GSE29406 remains invariant (Section~\ref{sec:ablations}).
 \end{enumerate}
 
 \section{Independent Proof-Carrying Certificate Verification}
 
 The solver exports its full terminal B\&B partition (\texttt{results/*\_cert.json}). Our standalone auditor \texttt{scripts/verify\_certificate.py} shares \textbf{zero code} with the C++ solver and independently checks from the raw \texttt{.mtx} and \texttt{.graph} files:
 \begin{enumerate}
-  \item PCA whitening ($\|X^\top X / n - I\|_\infty < 10^{-12}$) and deflation subspace orthonormality ($L^\top L = I$, $L^\top u_{\text{prev}} = 0$).
+  \item PCA whitening ($\max_{i,j} |(X^\top X / n - I)_{ij}| < 10^{-12}$) and deflation subspace orthonormality ($L^\top L = I$, $L^\top u_{\text{prev}} = 0$).
   \item Exact disjoint tiling of all $d$ hypercube faces or $[-\pi/2, \pi/2]^M$ via recursive guillotine-hyperplane decomposition and volume conservation ($0$ holes, $0$ overlaps).
   \item Independent recomputation of Step-2 bounds on $100\%$ of leaves and Step-3 Layer-Cake GW moat duals (explicitly asserting every vertex-capacity and cluster-prize inequality on every bin) to $10^{-6}$ relative tolerance.
 \end{enumerate}
@@ -257,12 +272,20 @@ $d_{\text{pca}}$ ($\lambda=10n$) & Explained Var\% & Hypoxia AUC & Conn.\ Mod.\ 
 \end{tabular}
 \end{table}
 
-Applying our swappable Step-4 SCIP~10.0 exact refiner (\texttt{scripts/step4\_exact\_refiner.py --backend scip}, swappable to \texttt{--backend cplex}) reduces the certified gap on \texttt{a2\_test\_05} ($d=3$) from $1.500\% \to 1.380\%$ (Comp~1), $1.395\% \to \mathbf{0.780\%}$ (Comp~2, primal GLB $+8.64$, dual GUB $-25.08$), and $1.245\% \to \mathbf{0.221\%}$ (Comp~3, primal GLB $+12.88$, dual GUB $-28.24$).
+Applying our swappable Step-4 SCIP~10.0 exact refiner (\texttt{scripts/step4\_exact\_refiner.py --backend scip}, swappable to \texttt{--backend cplex}) reduces the certified gap on \texttt{a2\_test\_05} ($d=3$) from $1.500\% \to 1.380\%$ (Comp~1), $1.395\% \to \mathbf{0.780\%}$ (Comp~2, primal GLB $+8.64$, dual GUB $-25.08$), and $1.245\% \to \mathbf{0.221\%}$ (Comp~3, primal GLB $+12.88$, dual GUB $-28.24$), and on \texttt{real\_test\_new} ($d=3$, $0.4\,\text{s}$/bin cap) from $1.997\% \to 1.962\%$ (Comp~1) and $1.843\% \to \mathbf{1.546\%}$ (Comp~2; Comp~3 remains $1.386\%$).
+
+\subsection{Decoupled Baseline, Hub-Bias Control, and Full-Interactome Benchmark}
+To address three standard methodological controls (\texttt{make controls} $\to$ \texttt{results/reviewer\_controls.json}):
+\begin{enumerate}
+  \item \textbf{Decoupled baseline (Pure $L_1$-ICA / FastICA + post-hoc Tree-PAV):} At $\lambda = 10n$, the graph penalty rotates $u$ by $<1^\circ$ ($0.19^\circ$--$0.81^\circ$), confirming that most of the biological gain over raw FastICA comes from exact Tree-PAV connected superlevel projection and exact joint $SO(3)$ unmixing: on GSE29406, decoupled Pure $L_1$-ICA (Joint) + post-hoc Tree-PAV ($0.7594$ AUC, $F_1=0.337$) slightly edges out coupled ICA-BnB ($0.7573$ at $\lambda=10n$, $0.7498$ at $\lambda=1n$). Under stronger coupling ($\lambda \in [0.5n, 2n]$), the graph actively rotates $u$ by $1.1^\circ$--$12.4^\circ$, reducing \texttt{a2\_test\_05} joint graph error from $363.7$ to $335.3$ and lifting mean AUC from $0.8034$ to $0.8160$ at $\lambda = 2n$.
+  \item \textbf{Hub-bias permutation control (Lazareva et al., \emph{Genome Biology}, 2021):} Across 30 Maslov--Sneppen degree-preserving rewired PPI graphs on GSE29406 ($2.7\%$ edge overlap, identical degree for every gene; all 30 rewires solved in Sequential $d=3$ mode), the true PPI outperforms degree-matched random networks in matched Sequential comparisons on total graph error ($4{,}331.7$ vs.\ $4{,}468.3 \pm 109.7$, $z=-1.25$), Hypoxia AUC ($0.7480$ vs.\ $0.7302 \pm 0.0095$, $z=+1.87$), and connected top-150 $F_1$ ($0.3292$ vs.\ $0.2874 \pm 0.0204$, $z=+2.04$); Joint $SO(3)$ on the real PPI reaches $0.7573$ AUC and $0.3374$ $F_1$.
+  \item \textbf{Full-interactome benchmark (\texttt{real\_test\_05}, $n=9{,}169$, $|E|=314{,}235$, 231 Hypoxia genes):} Unsupervised ICA-BnB Seq ($d=3$, $\le 1.98\%$ cert, $18.8\,\text{s}$) achieves AUC $0.6998$ and connected top-150 $F_1 = 0.373$ ($71/231$ hits, $p = 4.4\times 10^{-76}$), outperforming both disconnected FastICA (AUC $0.6821$, $F_1 = 0.325$) and the strongest supervised $2\times 2$ factorial one-sided BioNet (AUC $0.6794$, $F_1 = 0.302$, $90/231$ in $|S|=366$, $p = 1.0\times 10^{-67}$). Unsigned two-sided $3$v$3$ BioNet (AUC $0.7574$, $F_1 = 0.191$, $p = 1.2\times 10^{-29}$) and 1-way ANOVA (AUC $0.7534$, $F_1 = 0.193$) achieve higher global score AUC because \texttt{real\_test\_05.hyp} adds 43 strongly down-regulated Reactome proteasome genes (\texttt{PSM*}), which unsigned tests rank highly at the cost of flooding their connected modules with unrelated down-regulated genes ($16\%$ precision vs.\ $47\text{--}56\%$ for ICA-BnB).
+\end{enumerate}
 
 \section{Reproducibility}
 
 \begin{lstlisting}[language=bash]
-# Build C++20 solver & run all 5 mathematical soundness tests (zero external deps)
+# Build C++20 solver & run all 6 mathematical soundness tests (zero external deps)
 make test
 
 # Run Sequential + Joint SO(3) on synthetic (a2_test_05) and GSE29406 (real_test_new)
@@ -272,8 +295,9 @@ make run-synthetic && make run-real
 make verify
 make verify-joint     # exhaustive 100% audit of all 22,490 joint SO(3) leaves
 
-# Reproduce exact BioNet benchmark, Step-4 SCIP/CPLEX refinement, and ablations
+# Reproduce exact BioNet benchmark, reviewer controls, Step-4 refinement & ablations
 make benchmark
+make controls         # decoupled baseline, 30-rewire hub control & real_test_05
 make step4            # or: make step4 STEP4_BACKEND=cplex
 make ablations
 \end{lstlisting}

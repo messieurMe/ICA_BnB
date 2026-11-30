@@ -6,10 +6,11 @@ BUILD_DIR := build
 # Automatically use local .venv Python if present, otherwise system python3
 PYTHON := $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
 
-# Optional exact Step-4 MIP/MIQP C++ backend selection:
+# Optional C++ Step-4 header backend selection (compiled & verified via `make test`;
+# full CLI Step-4 exact refinement runs via `make step4 STEP4_BACKEND=scip|cplex`):
 #   make                                                                      (default: zero-dep GW dual)
-#   make BACKEND=scip  SCIP_DIR=/usr/local                                    (open-source SCIP C API)
-#   make BACKEND=cplex CPLEX_DIR=/opt/ibm/ILOG/CPLEX_Studio2211/cplex         (IBM CPLEX C Callable Library)
+#   make BACKEND=scip  SCIP_DIR=/usr/local                                    (links SCIP C API into test_soundness)
+#   make BACKEND=cplex CPLEX_DIR=/opt/ibm/ILOG/CPLEX_Studio2211/cplex         (links CPLEX C API into test_soundness)
 BACKEND ?= none
 STEP4_BACKEND ?= scip
 
@@ -26,7 +27,7 @@ endif
 
 HEADERS := src/linalg.hpp src/graph_bound.hpp src/sequential_solver.hpp src/joint_solver.hpp src/exact_miqp_backend.hpp
 
-.PHONY: all test run-synthetic run-real verify verify-joint benchmark step4 ablations pdf clean help
+.PHONY: all test run-synthetic run-real verify verify-joint benchmark controls step4 ablations pdf clean help
 
 all: $(BUILD_DIR)/ica_bnb $(BUILD_DIR)/test_soundness
 
@@ -74,6 +75,9 @@ verify-joint:
 benchmark:
 	$(PYTHON) scripts/benchmark_bionet.py
 
+controls: $(BUILD_DIR)/ica_bnb
+	$(PYTHON) scripts/run_reviewer_controls.py
+
 step4:
 	$(PYTHON) scripts/step4_exact_refiner.py \
 		results/a2_test_05_d3_seq_cert.json results/a2_test_05_d3_seq.json \
@@ -92,12 +96,13 @@ clean:
 help:
 	@echo "Targets:"
 	@echo "  make                  Build C++20 solver & soundness suite (BACKEND=none|scip|cplex)"
-	@echo "  make test             Run mathematical soundness test suite (5 invariant proofs)"
+	@echo "  make test             Run mathematical soundness test suite (6 invariant proofs)"
 	@echo "  make run-synthetic    Run Sequential + Joint SO(3) on a2_test_05 (d=3)"
 	@echo "  make run-real         Run Sequential + Joint SO(3) on GSE29406 real_test_new (d=3)"
 	@echo "  make verify           Verify primal feasibility, AUC, and sequential proof certificates"
 	@echo "  make verify-joint     Exhaustively verify 100% of joint SO(3) proof leaves (~9 min on GSE29406)"
 	@echo "  make benchmark        Run head-to-head BioNet (SCIP 0.00% gap) vs FastICA vs NetClust vs Ours"
+	@echo "  make controls         Run decoupled baseline, 30-rewire hub-bias control & full-interactome benchmark"
 	@echo "  make step4            Run Step-4 exact gap tightening (STEP4_BACKEND=scip|cplex)"
 	@echo "  make ablations        Run lambda & d_pca sensitivity ablations on GSE29406"
 	@echo "  make pdf              Compile docs/report.tex to docs/report.pdf (requires pdflatex)"

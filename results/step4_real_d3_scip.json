@@ -13,7 +13,7 @@
       "new_gub": 69259.0698636071,
       "old_gap_pct": 1.9972,
       "new_gap_pct": 1.9619,
-      "elapsed_sec": 86.01
+      "elapsed_sec": 88.06
     },
     {
       "index": 1,
@@ -23,10 +23,10 @@
       "old_glb": 58136.1518013323,
       "new_glb": 58136.1518013323,
       "old_gub": 59207.4475175494,
-      "new_gub": 59112.621481684066,
+      "new_gub": 59034.70218876184,
       "old_gap_pct": 1.8427,
-      "new_gap_pct": 1.6796,
-      "elapsed_sec": 117.32
+      "new_gap_pct": 1.5456,
+      "elapsed_sec": 117.86
     },
     {
       "index": 2,
@@ -39,7 +39,7 @@
       "new_gub": 51330.212395347,
       "old_gap_pct": 1.3865,
       "new_gap_pct": 1.3865,
-      "elapsed_sec": 25.07
+      "elapsed_sec": 26.87
     }
   ]
 }

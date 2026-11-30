@@ -231,7 +231,56 @@ int main() {
     std::cout << "[Test 5] Step-4 Backend contraction, connected warm-start & vertex-separator cuts: "
               << (fail_backend == 0 ? "PASS" : "FAIL") << "\n";
 
-    int total_fail = fail_graph + fail_ball + fail_givens + fail_surj + fail_backend;
+    // Test 6: Disconnected graph Tree-PAV & C(G) verifier, edge dedup, and high-d (d=7, d=20) safety
+    int fail_edge_cases = 0;
+    {
+        // (a) Disconnected graph:
+        //   Component A: isolated outlier vertex 0 with f[0] = 5.0
+        //   Component B: connected chain 1-2-3-4 with f = [4.0, 4.0, 4.0, 4.0] (sum f^2 = 64 > 25!)
+        //   Component C: isolated zero vertex 5 with f[5] = 0.0
+        Graph dg;
+        dg.n = 6;
+        dg.edges = {{1, 2}, {2, 3}, {3, 4}};
+        dg.adj = {{}, {2}, {1, 3}, {2, 4}, {3}, {}};
+        std::vector<double> f_disc = {5.0, 4.0, 4.0, 4.0, 4.0, 0.0};
+        auto res_d = compute_feasible_q(dg, f_disc);
+        // Optimal connected q must pick Component B (error = 25.0) rather than outlier vertex 0 (error = 64.0)!
+        if (std::abs(res_d.error - 25.0) > 1e-9) ++fail_edge_cases;
+        if (res_d.q[0] > 1e-9 || res_d.q[5] > 1e-9) ++fail_edge_cases;
+        if (std::abs(res_d.q[1] - 4.0) > 1e-9 || std::abs(res_d.q[4] - 4.0) > 1e-9) ++fail_edge_cases;
+        // Must pass superlevel connectivity despite isolated vertices 0 and 5 having q == 0!
+        if (!verify_connected_superlevel(dg, res_d.q)) ++fail_edge_cases;
+
+        // (b) High-d Givens (d=7 -> 21 angles > old [16] stack cap) & bound_unit_ball (d=20 > 16)
+        GivensSpec spec7(7);
+        std::vector<double> lo7(spec7.num_angles, -0.1), hi7(spec7.num_angles, 0.1);
+        std::vector<std::vector<double>> c7(7, std::vector<double>(7));
+        std::vector<double> r7(7);
+        spec7.compute_column_balls(lo7, hi7, c7, r7);
+        Matrix R7_corner = spec7.build_rotation(hi7);
+        for (int k = 0; k < 7; ++k) {
+            double dist2 = 0.0;
+            for (int r = 0; r < 7; ++r) {
+                double diff = R7_corner(r, k) - c7[k][r];
+                dist2 += diff * diff;
+            }
+            if (std::sqrt(dist2) > r7[k] + 1e-9) ++fail_edge_cases;
+        }
+        Matrix X20(20, 20, 0.0);
+        for (int i = 0; i < 20; ++i) X20(i, i) = 1.0;
+        std::vector<double> rnsq20(20, 1.0), uc20(20, 0.0);
+        uc20[0] = 1.0;
+        Graph g20; g20.n = 20; g20.adj.resize(20);
+        for (int i = 0; i + 1 < 20; ++i) { g20.edges.emplace_back(i, i + 1); g20.adj[i].push_back(i + 1); g20.adj[i + 1].push_back(i); }
+        GraphBoundWorkspace ws20; ws20.init(20);
+        std::vector<double> b1(20), b2(20), b3(20), b4(20), b5(20), b6(20);
+        auto ev20 = bound_unit_ball(X20, rnsq20, g20, 200.0, uc20, 0.05, 1e30, 2.0, ws20, 8, b1, b2, b3, b4, b5, b6);
+        if (!std::isfinite(ev20.ub_ica) || ev20.ub_ica < ev20.center_ica - 1e-6) ++fail_edge_cases;
+    }
+    std::cout << "[Test 6] Disconnected-graph Tree-PAV & C(G) verifier + d=7/d=20 buffer safety: "
+              << (fail_edge_cases == 0 ? "PASS" : "FAIL") << "\n";
+
+    int total_fail = fail_graph + fail_ball + fail_givens + fail_surj + fail_backend + fail_edge_cases;
     std::cout << "=== SUMMARY: " << (total_fail == 0 ? "ALL SOUNDNESS TESTS PASSED" : "FAILED") << " ===\n";
     return total_fail == 0 ? 0 : 1;
 }

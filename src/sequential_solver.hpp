@@ -258,8 +258,7 @@ inline BoxEvalResult bound_unit_ball(
     const double half_r2 = std::min(2.0, 0.5 * rho_safe * rho_safe);
     const double perp_r = std::min(1.0, rho_safe);
 
-    double c_vec[16];
-    for (int j = 0; j < d; ++j) c_vec[j] = 0.0;
+    std::vector<double> c_vec(d, 0.0);
 
     double center_l1 = 0.0;
     double l1_hi_ambig = 0.0;

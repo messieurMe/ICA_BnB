@@ -173,24 +173,37 @@ struct WhiteningResult {
     double explained_var_pct = 0.0;
 };
 
-// Matches legacy/analysis/DataAnalysis.java::whitening exactly:
-// 1) standardize columns of raw_X
+// Matches legacy/analysis/DataAnalysis.java::whitening by default (column standardization):
+// 0) optional gene-wise (row) mean-centering when row_center=true (recommended for uncentered
+//    raw expression matrices such as log2(TPM+1) or RMA intensities)
+// 1) standardize columns of X across genes
 // 2) PCA top d_pca eigenvectors of (1/n) X_std^T X_std
-// 3) standardize columns of projected matrix
-inline WhiteningResult pca_whiten(const Matrix& raw_X, int d_pca) {
+// 3) standardize columns of projected matrix so (1/n) X_white^T X_white = I
+inline WhiteningResult pca_whiten(const Matrix& raw_X, int d_pca, bool row_center = false) {
     int n = raw_X.rows;
     int d0 = raw_X.cols;
+    if (d_pca < 1) throw std::invalid_argument("d_pca must be >= 1");
     if (d_pca > d0) d_pca = d0;
+
+    Matrix work = raw_X;
+    if (row_center) {
+        for (int i = 0; i < n; ++i) {
+            double rmean = 0.0;
+            for (int j = 0; j < d0; ++j) rmean += work(i, j);
+            rmean /= d0;
+            for (int j = 0; j < d0; ++j) work(i, j) -= rmean;
+        }
+    }
 
     WhiteningResult res;
     res.X_std = Matrix(n, d0);
     for (int j = 0; j < d0; ++j) {
         double mean = 0.0;
-        for (int i = 0; i < n; ++i) mean += raw_X(i, j);
+        for (int i = 0; i < n; ++i) mean += work(i, j);
         mean /= n;
         double var = 0.0;
         for (int i = 0; i < n; ++i) {
-            double diff = raw_X(i, j) - mean;
+            double diff = work(i, j) - mean;
             res.X_std(i, j) = diff;
             var += diff * diff;
         }

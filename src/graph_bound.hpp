@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -17,8 +18,8 @@ namespace ica {
 
 struct Graph {
     int n = 0;
-    std::vector<std::pair<int, int>> edges; // undirected edges (u, v)
-    std::vector<std::vector<int>> adj;      // adjacency list (undirected)
+    std::vector<std::pair<int, int>> edges; // undirected deduplicated edges (u, v)
+    std::vector<std::vector<int>> adj;      // adjacency list (undirected, deduplicated)
 };
 
 inline Graph load_graph(const std::string& path, const std::unordered_map<std::string, int>& name_to_idx) {
@@ -28,6 +29,7 @@ inline Graph load_graph(const std::string& path, const std::unordered_map<std::s
     g.n = static_cast<int>(name_to_idx.size());
     g.adj.assign(g.n, {});
 
+    std::unordered_set<uint64_t> seen;
     std::string su, sv;
     while (in >> su >> sv) {
         auto iu = name_to_idx.find(su);
@@ -38,9 +40,12 @@ inline Graph load_graph(const std::string& path, const std::unordered_map<std::s
         int u = iu->second;
         int v = iv->second;
         if (u == v) continue;
-        g.edges.emplace_back(u, v);
-        g.adj[u].push_back(v);
-        g.adj[v].push_back(u);
+        int lo = std::min(u, v), hi = std::max(u, v);
+        uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+        if (!seen.insert(key).second) continue;
+        g.edges.emplace_back(lo, hi);
+        g.adj[lo].push_back(hi);
+        g.adj[hi].push_back(lo);
     }
     return g;
 }
@@ -72,9 +77,10 @@ inline bool verify_connected_superlevel(const Graph& g, const std::vector<double
 
     int comps = 0;
     int i = 0;
-    while (i < n) {
+    // C(G) requires {v : q[v] >= tau} to be connected for all tau > 0 (ignore zero-valued tail).
+    while (i < n && q[ord[i]] > tol) {
         int j = i;
-        while (j + 1 < n && std::abs(q[ord[j + 1]] - q[ord[i]]) <= tol) ++j;
+        while (j + 1 < n && q[ord[j + 1]] > tol && std::abs(q[ord[j + 1]] - q[ord[i]]) <= tol) ++j;
         for (int k = i; k <= j; ++k) {
             int u = ord[k];
             par[u] = u;
@@ -144,28 +150,30 @@ inline FeasibleTreeResult mst_tree_pav_single(const Graph& g, const std::vector<
         }
     }
 
-    int root = 0;
-    for (int i = 1; i < n; ++i) {
-        if (f[i] > f[root]) root = i;
+    // Group connected components of the Maximum Spanning Forest and find each component's argmax(f).
+    // Any q in C(G) must have its positive support inside ONE connected component of G, so we
+    // solve exact Tree-PAV on every component with max(f) > 0 and pick the minimum-error component.
+    std::vector<int> comp_root(n, -1);
+    std::vector<int> active_roots;
+    for (int i = 0; i < n; ++i) {
+        int r = find(i);
+        if (comp_root[r] == -1 || f[i] > f[comp_root[r]]) {
+            comp_root[r] = i;
+        }
     }
-
-    std::vector<int> order;
-    order.reserve(n);
-    std::vector<int> par(n, -1);
-    std::vector<int> st = {root};
-    while (!st.empty()) {
-        int u = st.back();
-        st.pop_back();
-        order.push_back(u);
-        for (int v : tadj[u]) {
-            if (v != par[u]) {
-                par[v] = u;
-                st.push_back(v);
-            }
+    double total_f2 = 0.0;
+    for (int i = 0; i < n; ++i) {
+        total_f2 += f[i] * f[i];
+        if (find(i) == i && comp_root[i] != -1 && f[comp_root[i]] > 1e-12) {
+            active_roots.push_back(comp_root[i]);
         }
     }
 
-    // Exact O(n log n) Tree Pool Adjacent Violators (PAV) using small-to-large max-heaps.
+    FeasibleTreeResult best_res;
+    best_res.q.assign(n, 0.0);
+    best_res.error = total_f2;
+    if (active_roots.empty()) return best_res;
+
     struct Group {
         double mean;
         double sum;
@@ -174,60 +182,92 @@ inline FeasibleTreeResult mst_tree_pav_single(const Graph& g, const std::vector<
         bool operator<(const Group& o) const { return mean < o.mean; } // max-heap by mean
     };
 
+    std::vector<int> order;
+    order.reserve(n);
+    std::vector<int> par(n, -1);
     std::vector<std::vector<int>> group_nodes(n);
     std::vector<std::priority_queue<Group>> heaps(n);
 
-    for (int idx = static_cast<int>(order.size()) - 1; idx >= 0; --idx) {
-        int u = order[idx];
-        double s_val = f[u];
-        int cnt = 1;
-        group_nodes[u].push_back(u);
-        int cur_id = u;
-
-        auto& h = heaps[u];
-        while (!h.empty() && h.top().mean > s_val / cnt) {
-            Group top = h.top();
-            h.pop();
-            s_val += top.sum;
-            cnt += top.cnt;
-            if (group_nodes[cur_id].size() < group_nodes[top.id].size()) {
-                std::swap(cur_id, top.id);
+    for (int root : active_roots) {
+        order.clear();
+        std::vector<int> st = {root};
+        par[root] = -1;
+        while (!st.empty()) {
+            int u = st.back();
+            st.pop_back();
+            order.push_back(u);
+            for (int v : tadj[u]) {
+                if (v != par[u]) {
+                    par[v] = u;
+                    st.push_back(v);
+                }
             }
-            auto& dst = group_nodes[cur_id];
-            auto& src = group_nodes[top.id];
-            dst.insert(dst.end(), src.begin(), src.end());
-            src.clear();
         }
-        h.push({s_val / cnt, s_val, cnt, cur_id});
 
-        int p = par[u];
-        if (p != -1) {
-            if (heaps[p].size() < h.size()) {
-                std::swap(heaps[p], h);
-            }
-            while (!h.empty()) {
-                heaps[p].push(h.top());
+        // Exact O(|C| log |C|) Tree Pool Adjacent Violators (PAV) using small-to-large max-heaps.
+        for (int idx = static_cast<int>(order.size()) - 1; idx >= 0; --idx) {
+            int u = order[idx];
+            double s_val = f[u];
+            int cnt = 1;
+            group_nodes[u].clear();
+            group_nodes[u].push_back(u);
+            int cur_id = u;
+
+            auto& h = heaps[u];
+            while (!h.empty() && h.top().mean > s_val / cnt) {
+                Group top = h.top();
                 h.pop();
+                s_val += top.sum;
+                cnt += top.cnt;
+                if (group_nodes[cur_id].size() < group_nodes[top.id].size()) {
+                    std::swap(cur_id, top.id);
+                }
+                auto& dst = group_nodes[cur_id];
+                auto& src = group_nodes[top.id];
+                dst.insert(dst.end(), src.begin(), src.end());
+                src.clear();
+            }
+            h.push({s_val / cnt, s_val, cnt, cur_id});
+
+            int p = par[u];
+            if (p != -1) {
+                if (heaps[p].size() < h.size()) {
+                    std::swap(heaps[p], h);
+                }
+                while (!h.empty()) {
+                    heaps[p].push(h.top());
+                    h.pop();
+                }
             }
         }
-    }
 
-    FeasibleTreeResult res;
-    res.q.assign(n, 0.0);
-    auto& rh = heaps[root];
-    while (!rh.empty()) {
-        Group grp = rh.top();
-        rh.pop();
-        double val = std::max(0.0, grp.mean);
-        for (int v : group_nodes[grp.id]) res.q[v] = val;
+        // Compute error reduction on this component vs q == 0:
+        //   err(C) = total_f2 - sum_{v in C} (f_v^2 - (f_v - q_v)^2)
+        double comp_f2 = 0.0;
+        double comp_err = 0.0;
+        std::vector<std::pair<int, double>> comp_assign;
+        comp_assign.reserve(order.size());
+        auto& rh = heaps[root];
+        while (!rh.empty()) {
+            Group grp = rh.top();
+            rh.pop();
+            double val = std::max(0.0, grp.mean);
+            for (int v : group_nodes[grp.id]) {
+                comp_f2 += f[v] * f[v];
+                double d = f[v] - val;
+                comp_err += d * d;
+                if (val > 0.0) comp_assign.emplace_back(v, val);
+            }
+            group_nodes[grp.id].clear();
+        }
+        double total_err = (total_f2 - comp_f2) + comp_err;
+        if (total_err < best_res.error) {
+            best_res.error = total_err;
+            best_res.q.assign(n, 0.0);
+            for (const auto& [v, val] : comp_assign) best_res.q[v] = val;
+        }
     }
-    double err = 0.0;
-    for (int i = 0; i < n; ++i) {
-        double d = f[i] - res.q[i];
-        err += d * d;
-    }
-    res.error = err;
-    return res;
+    return best_res;
 }
 
 inline FeasibleTreeResult compute_feasible_q(const Graph& g, const std::vector<double>& f) {
@@ -381,6 +421,7 @@ struct GraphBoundWorkspace {
         if (active_roots.size() <= 1) return 0.0;
 
         double y_total = 0.0;
+        double unpaid_c = 0.0; // Exact slack accounting for vertices absorbed with 0 < rem_c <= 1e-12
         std::vector<int> touched_w;
         std::vector<int> next_active;
         std::vector<int> dedup_b;
@@ -442,6 +483,7 @@ struct GraphBoundWorkspace {
             for (int w : touched_w) {
                 rem_c[w] -= delta * static_cast<double>(w_deg[w]);
                 if (rem_c[w] <= 1e-12 && absorbed_stamp[w] != BS) {
+                    if (rem_c[w] > 0.0) unpaid_c += rem_c[w];
                     rem_c[w] = 0.0;
                     absorbed_stamp[w] = BS;
 
@@ -499,7 +541,7 @@ struct GraphBoundWorkspace {
                 if (max_leaf_y[c] > max_root_leaf_y) max_root_leaf_y = max_leaf_y[c];
             }
         }
-        double lb = y_total - max_root_leaf_y;
+        double lb = y_total - max_root_leaf_y - unpaid_c;
         if (lb <= 0.0) return 0.0;
         // Tiny downward safety factor against IEEE-754 accumulation error
         return lb * (1.0 - 1e-11);

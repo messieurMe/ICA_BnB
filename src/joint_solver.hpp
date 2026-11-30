@@ -22,61 +22,6 @@ namespace ica {
 
 constexpr double PI = 3.14159265358979323846;
 
-// ============================================================================
-// Rigorous Interval Arithmetic for Givens Rotation Matrices in SO(d)
-// ============================================================================
-struct Interval {
-    double lo = 0.0;
-    double hi = 0.0;
-
-    Interval() = default;
-    Interval(double v) : lo(v), hi(v) {}
-    Interval(double l, double h) : lo(l), hi(h) {}
-};
-
-inline Interval iv_add(const Interval& a, const Interval& b) {
-    constexpr double eps = 1e-13;
-    double l = a.lo + b.lo;
-    double h = a.hi + b.hi;
-    return {l - eps * (std::abs(l) + 1.0), h + eps * (std::abs(h) + 1.0)};
-}
-
-inline Interval iv_sub(const Interval& a, const Interval& b) {
-    constexpr double eps = 1e-13;
-    double l = a.lo - b.hi;
-    double h = a.hi - b.lo;
-    return {l - eps * (std::abs(l) + 1.0), h + eps * (std::abs(h) + 1.0)};
-}
-
-inline Interval iv_mul(const Interval& a, const Interval& b) {
-    double p1 = a.lo * b.lo;
-    double p2 = a.lo * b.hi;
-    double p3 = a.hi * b.lo;
-    double p4 = a.hi * b.hi;
-    double l = std::min({p1, p2, p3, p4});
-    double h = std::max({p1, p2, p3, p4});
-    constexpr double eps = 1e-13;
-    return {l - eps * (std::abs(l) + 1.0), h + eps * (std::abs(h) + 1.0)};
-}
-
-inline Interval iv_cos(double lo, double hi) {
-    if (hi - lo >= 2.0 * PI) return {-1.0, 1.0};
-    double c1 = std::cos(lo), c2 = std::cos(hi);
-    double mn = std::min(c1, c2);
-    double mx = std::max(c1, c2);
-    // Check if 2*k*pi in [lo, hi] -> max = +1
-    if (std::ceil(lo / (2.0 * PI) - 1e-15) <= std::floor(hi / (2.0 * PI) + 1e-15)) mx = 1.0;
-    // Check if (2*k+1)*pi in [lo, hi] -> min = -1
-    if (std::ceil((lo - PI) / (2.0 * PI) - 1e-15) <= std::floor((hi - PI) / (2.0 * PI) + 1e-15)) mn = -1.0;
-    mn = std::max(-1.0, mn - 1e-13);
-    mx = std::min(1.0, mx + 1e-13);
-    return {mn, mx};
-}
-
-inline Interval iv_sin(double lo, double hi) {
-    return iv_cos(lo - 0.5 * PI, hi - 0.5 * PI);
-}
-
 // List of Givens rotation pairs (i, j) in exact surjective factorization of O(d) / {col sign flips}:
 //   R(theta) = prod_{i=0..d-2} prod_{j=i+1..d-1} G_{i,j}(theta_{i,j})
 // Number of angles M = d*(d-1)/2.
@@ -142,7 +87,8 @@ struct GivensSpec {
         std::vector<std::vector<double>>& col_centers,
         std::vector<double>& col_rhos
     ) const {
-        double mid[16], two_sin_half_delta[16];
+        std::vector<double> mid(num_angles);
+        std::vector<double> two_sin_half_delta(num_angles);
         for (int m = 0; m < num_angles; ++m) {
             mid[m] = 0.5 * (lo[m] + hi[m]);
             double delta = 0.5 * (hi[m] - lo[m]);
@@ -349,7 +295,6 @@ struct JointSolverResult {
     double gub = 0.0;
     double rel_gap_pct = 0.0;
     uint64_t boxes_evaluated = 0;
-    uint64_t boxes_pruned_sym = 0;
     uint64_t boxes_pruned_step2 = 0;
     uint64_t boxes_pruned_step3 = 0;
     double elapsed_sec = 0.0;
@@ -522,7 +467,6 @@ inline JointSolverResult solve_joint_optimal(
     double max_pruned_ub = glb;
     double max_terminal_ub = glb;
     uint64_t total_eval = 0;
-    uint64_t pruned_sym = 0;
     uint64_t pruned_s2 = 0;
     uint64_t pruned_s3 = 0;
 
@@ -689,7 +633,6 @@ inline JointSolverResult solve_joint_optimal(
     res.gub = final_gub;
     res.rel_gap_pct = (glb > 0.0) ? 100.0 * (final_gub - glb) / glb : 0.0;
     res.boxes_evaluated = total_eval;
-    res.boxes_pruned_sym = pruned_sym;
     res.boxes_pruned_step2 = pruned_s2;
     res.boxes_pruned_step3 = pruned_s3;
     res.elapsed_sec = std::chrono::duration<double>(t_end - t_start).count();
@@ -701,8 +644,7 @@ inline JointSolverResult solve_joint_optimal(
                   << " GUB=" << res.gub
                   << " gap=" << std::setprecision(3) << res.rel_gap_pct << "%"
                   << " boxes=" << res.boxes_evaluated
-                  << " (sym=" << res.boxes_pruned_sym
-                  << ", s2=" << res.boxes_pruned_step2
+                  << " (s2=" << res.boxes_pruned_step2
                   << ", s3=" << res.boxes_pruned_step3 << ")"
                   << " time=" << std::setprecision(2) << res.elapsed_sec << "s\n";
     }

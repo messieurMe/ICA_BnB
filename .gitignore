@@ -39,6 +39,7 @@ Thumbs.db
 *.fdb_latexmk
 *.synctex.gz
 
-# Temporary solver outputs / logs
+# Temporary solver outputs / logs / private review notes
 *.log
 *.tmp
+review.md
